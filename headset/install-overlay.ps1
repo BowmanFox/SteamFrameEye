@@ -6,8 +6,9 @@ Installs FrameEye Bridge on a Steam Frame from a Windows PC using OpenSSH.
 SSH must be enabled and reachable on the headset. Uses its normal user account;
 no root access, WSL, or local Bash installation is needed. Authentication and host
 key verification use the normal OpenSSH prompts and configuration.
+Without -PcAddress the headset sends to whichever PC it is streaming from.
 .EXAMPLE
-.\headset\install-overlay.ps1 -HeadsetHost 192.168.1.50 -PcAddress 192.168.1.10
+.\headset\install-overlay.ps1 -HeadsetHost 192.168.1.50
 .EXAMPLE
 .\headset\install-overlay.ps1 -HeadsetHost frame -PcAddress 192.168.1.10:9021 -NoLaunch
 #>
@@ -16,9 +17,8 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.-]*$')]
     [string]$HeadsetHost,
-    [Parameter(Mandatory = $true)]
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?$')]
-    [string]$PcAddress,
+    [string]$PcAddress = 'auto',
     [ValidatePattern('^[A-Za-z_][A-Za-z0-9_.-]*$')]
     [string]$User = 'steamos',
     [ValidateRange(1, 65535)][int]$SshPort = 22,

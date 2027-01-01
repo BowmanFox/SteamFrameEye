@@ -18,7 +18,7 @@ Steam Frame (headset)                                        PC
 - Everything runs as the `steamos` user from the home directory. No root is needed and `steamos-readonly` stays enabled.
 - Data only flows while the headset is worn and SteamVR is out of standby.
 
-Tested on a Steam Frame with SteamVR 2.17.10 and the stock Python 3. The eye-server object is an undocumented interface and may change with SteamOS updates.
+Tested on a Steam Frame with SteamVR 2.17.10 and 2.19.7 (SteamOS 0.5.12, eye server ABI 5, 72 samples per second) and the stock Python 3. The eye-server object is an undocumented interface and may change with SteamOS updates.
 
 The app reads the object's version word and supports eye-server ABI versions 4 (build 20260921) and 5 (build 20260930, shipped with the SteamOS 0.4.3 beta, which moved the eye record from offset 0x152 to 0x157). For an unknown newer version it derives the record offset from the object size, which held across the 4 to 5 change, and sends only samples with unit-length gaze vectors and plausible openness. The dashboard footer shows the version in use (`eye v5`, or `eye v6?` when guessed), and `--status` prints it.
 
@@ -26,12 +26,14 @@ The app reads the object's version word and supports eye-server ABI versions 4 (
 
 ### From Windows
 
-Run the PowerShell installer from the PC, using the headset's address and this PC's LAN address:
+Run the PowerShell installer from the PC, using the headset's address:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\headset\install-overlay.ps1 `
-    -HeadsetHost 192.168.1.50 -PcAddress 192.168.1.10
+    -HeadsetHost 192.168.1.50
 ```
+
+The app then sends to whichever PC the headset is streaming from (`auto`), so a new DHCP address on the PC does not break it. Pass `-PcAddress 192.168.1.10` to send to a fixed PC instead.
 
 Requires Windows OpenSSH Client and SSH enabled on the Steam Frame. Normal SSH authentication and host-key prompts apply. The default remote user is `steamos`; use `-User`, `-SshPort` and `-IdentityFile` for another SSH configuration. `-PcAddress` accepts `host` or `host:port` (default 9021). `-NoLaunch` registers without starting immediately; `-WhatIf` previews the operation without connecting. Hostnames and IPv4 addresses are supported, matching the sender's IPv4 UDP transport.
 
@@ -71,7 +73,7 @@ The tab is called "FrameEye Bridge". The upper card shows whether eye data is st
 The settings card is used with the laser pointer. A click anywhere in a row acts on it.
 
 - **Sending to PC** pauses or resumes the UDP output. The panel keeps showing the eye state while paused, so tracking itself can still be checked.
-- **PC address** is a text field. A click opens the SteamVR keyboard, pre-filled with the current value. Enter `host` or `host:port`; the port defaults to 9021. The field mirrors the typing and takes the value on *Done*. An unusable entry is ignored and logged.
+- **PC address** is a text field. A click opens the SteamVR keyboard, pre-filled with the current value. Enter `auto`, `host` or `host:port`; the port defaults to 9021. `auto` follows the PC the headset is streaming from: the app reads the peer of Steam Link's connected UDP socket (local port 10400) from `/proc/net/udp` every two seconds and keeps the last PC when the stream ends. It sends eye data to whatever PC you stream from, so use a fixed address if that is not wanted. The field mirrors the typing and takes the value on *Done*. An unusable entry is ignored and logged.
 - **VRChat direct OSC (PC)** additionally sends the eye values as VRCFaceTracking "v2" avatar parameters straight to VRChat's OSC input on the PC, at port 9000 of the PC address. This is a way to run without VRCFaceTracking. It is not a standalone-headset mode, because VRChat does not run on the headset itself. It carries only the parameters listed below, so avatars that need VRCFaceTracking's derived or binary-encoded parameters still need VRCFaceTracking. With VRCFaceTracking running, leave it off, or both will write the same parameters.
 - **Direct OSC smoothing** defaults to on. It removes single-sample gaze and eyelid spikes, smooths small gaze movements and follows larger movements faster. During blinks or poor tracking, gaze holds; the open eye steers during a wink. The eye preview shows the smoothed values when direct OSC is active. Turning this off restores the original raw direct OSC values. This switch does not affect the raw feed to VRCFaceTracking.
 - **Eyelid symmetry** defaults to on. It is for the VRCFaceTracking module with `"eyelids": "linked"` and applies immediately: on, both eyelids match; off, each eyelid follows its own reading, so a misread lid shows. Gaze is not affected.
@@ -95,7 +97,7 @@ All settings are written to `~/frameeye/frameeye.conf.json` immediately and surv
 }
 ```
 
-`raw` lists the PCs that get `SFEY` packets, `target` is the VRChat OSC address or `null`, `enabled` is the sending switch, and `osc_smoothing` is the direct OSC filter switch (defaults to `true` for older configurations). `wink_detection` and `eye_symmetry` are the wink and symmetry switches (both also default to `true`). `mouse_origin_bottom` is optional and defaults to `true`, because OpenVR reports laser-pointer coordinates with the origin at the bottom left. Add it with `false` if hovering highlights the wrong row, then restart the app.
+`raw` lists the PCs that get `SFEY` packets (`auto:9021` for the streaming PC), `target` is the VRChat OSC address or `null`, `enabled` is the sending switch, and `osc_smoothing` is the direct OSC filter switch (defaults to `true` for older configurations). `wink_detection` and `eye_symmetry` are the wink and symmetry switches (both also default to `true`). `mouse_origin_bottom` is optional and defaults to `true`, because OpenVR reports laser-pointer coordinates with the origin at the bottom left. Add it with `false` if hovering highlights the wrong row, then restart the app.
 
 ## Command line
 
