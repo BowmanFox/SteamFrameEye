@@ -1,16 +1,17 @@
 #!/bin/bash
 # Install FrameEye Bridge as a SteamVR dashboard application on the headset.
 #
-#   bash install-overlay.sh <pc-ip>[:port] [more sender options]
+#   bash install-overlay.sh [auto|<pc-ip>[:port]] [more sender options]
 #
+# "auto" (the default) sends to whichever PC the headset is streaming from.
 # Copies the app to ~/frameeye, retires the systemd user unit variant if it is enabled, stops a
 # running instance (it would keep running its old code), writes frameeye.vrmanifest with the
 # sender options, registers it with SteamVR, enables auto-launch and starts it. Re-run to update
 # the app or to change the target.
 # Everything stays in the home directory; no root, steamos-readonly untouched.
 set -euo pipefail
-TARGET="${1:?usage: install-overlay.sh <pc-ip>[:port] [more sender options]}"
-shift
+TARGET=auto
+case "${1:-}" in ""|-*) ;; *) TARGET="$1"; shift ;; esac
 case "$TARGET" in *:*) ;; *) TARGET="$TARGET:9021" ;; esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEST="$HOME/frameeye"

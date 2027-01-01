@@ -24,7 +24,7 @@ Steam Frame (headset)                                        PC
 ## Quick start
 
 1. **Windows PC:** run `powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1`, then install `dist\SteamFrameEyeModule-0.5.3.zip` with VRCFaceTracking's "install local module". Allow inbound UDP 9021 for VRCFaceTracking's module process in Windows Firewall.
-2. **Headset:** install FrameEye Bridge with the PC's address, as described in [headset/README.md](headset/README.md).
+2. **Headset:** install FrameEye Bridge, as described in [headset/README.md](headset/README.md).
 3. Start VRCFaceTracking and put the headset on. The eyelid calibration learns within about a minute of normal blinking and is kept for the next session.
 
 ### Windows scripts
@@ -37,9 +37,10 @@ From the repository folder:
 # Build and create both release archives in dist\.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
-# Install the headset app over SSH; replace both example addresses.
+# Install the headset app over SSH; replace the example address with the headset's.
+# It sends to whichever PC the headset is streaming from; -PcAddress 192.168.1.10 fixes one PC instead.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\headset\install-overlay.ps1 `
-    -HeadsetHost 192.168.1.50 -PcAddress 192.168.1.10
+    -HeadsetHost 192.168.1.50
 ```
 
 The headset installer needs Windows OpenSSH Client (`ssh.exe` and `scp.exe`) and SSH access to the Steam Frame. It uploads the app, runs the headset's existing installer and prints its status. The eye-data reader and dashboard still run on the Steam Frame: their shared-memory source and Linux SteamVR libraries are on that device. `frameeye_overlay.sh` remains its SteamVR launcher; it is not a Windows PC program.
@@ -165,7 +166,7 @@ To restart the calibration from scratch, delete `SteamFrameEyeModule.calibration
 - **No module starts and no module writes log lines:** VRCFaceTracking resolves `VRCFaceTracking.ModuleProcess.exe` relative to its working directory. Start it through Steam or with its install folder as working directory.
 - **Log location:** `%USERPROFILE%\Documents\VRCFaceTracking\latest.log`. Documents may be redirected to OneDrive.
 - **Another module gets the eyes:** VRCFaceTracking 5.4.5 starts all modules at once and gives the eyes to whichever answers first, so with the Steam Link module installed the Frame's eyes may go to Steam Link in some sessions. Without a Quest streaming through Steam Link, the Steam Link module receives nothing and only logs connection errors; remove it when you use the Frame. In 5.4.5 the log line `Got init for module ... Eye: ... Expr: ...` prints the eye flag twice, so its `Expr` value is not the expression claim.
-- **"no packets for 1.5 s":** the headset is asleep or not worn, FrameEye Bridge has sending switched off, or a firewall blocks UDP between headset and PC. `python tools\send_test_packets.py [host] [port] [count]` sends synthetic packets (a slow horizontal sweep with blinks) to test the PC side without a headset; loopback needs no firewall rule.
+- **"no packets for 1.5 s", or no packets at all:** the PC's address changed and FrameEye Bridge still sends to the old one (set its PC address to `auto`), the headset is asleep or not worn, FrameEye Bridge has sending switched off, or a firewall blocks UDP between headset and PC. `python tools\send_test_packets.py [host] [port] [count]` sends synthetic packets (a slow horizontal sweep with blinks) to test the PC side without a headset; loopback needs no firewall rule.
 - **The log reports a high share of low-confidence samples while your eyes are open:** the headset does not sit properly on the face. Check the fit. Closed eyes count as low confidence too, so the share is also high after keeping your eyes closed.
 - **Port clash:** Steam Link's face-tracking OSC output uses UDP 9015. The module defaults to 9021 to stay clear of it.
 

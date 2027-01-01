@@ -10,6 +10,8 @@ Reads the eye-tracking server's shared-memory object /dev/shm/eye-server.mmap
   --target HOST:PORT  VRCFT "v2" avatar parameters as OSC straight to VRChat
                       (use when no VRCFT is running)
 
+HOST may be "auto": the PC the headset is streaming from, which survives a new DHCP address.
+
 Runs stand-alone (CLI, e.g. from a systemd user unit) or embedded in
 frameeye_overlay.py (FrameEye Bridge, the SteamVR dashboard app) through SenderRuntime.
 
@@ -67,6 +69,10 @@ DEFAULT_POLL_MS = 4.0         # fallback polling interval when the futex wait is
 FUTEX_TIMEOUT_S = 0.004       # wake at least every poll interval (also covers a producer that never FUTEX_WAKEs)
 STALE_SECONDS = 1.5           # no new sample for this long -> "idle" (headset not worn / standby)
 REOPEN_SECONDS = 2.0
+AUTO_HOST = "auto"            # target host: whichever PC Steam Link is streaming from
+PROC_UDP = "/proc/net/udp"
+STEAM_LINK_PORT = 10400       # local UDP port of the headset's streaming connection
+PC_CHECK_SECONDS = 2.0
 LID_STUCK_SECONDS = 3.0       # both lids read closed this long on tracked pupils -> tell the wearer
 LID_CLOSED_BELOW = 0.3
 PUPIL_TRACKED_BELOW = 0.0025  # gaze covariance; closed eyes read 0.004 and more
@@ -193,6 +199,27 @@ def parse_hostport(s):
     return (host, int(port))
 
 
+def streaming_pc(path=PROC_UDP):
+    """IPv4 address of the PC the headset is streaming from, or None. Steam Link connects its UDP socket
+    to the PC, so the kernel's socket table names it; nothing is sent or asked on the network."""
+    try:
+        with open(path, encoding="ascii", errors="replace") as fh:
+            rows = fh.readlines()[1:]
+    except OSError:
+        return None
+    for row in rows:
+        fields = row.split()
+        try:
+            local_port = int(fields[1].split(":")[1], 16)
+            remote = struct.pack("=I", int(fields[2].split(":")[0], 16))   # printed in host byte order
+            connected = int(fields[3], 16) == 1
+        except (IndexError, ValueError, struct.error):
+            continue
+        if connected and local_port == STEAM_LINK_PORT and any(remote) and remote[0] != 127:
+            return socket.inet_ntoa(remote)
+    return None
+
+
 def open_mmap(path, writable=False):
     """Maps the eye server object and returns (mmap, Layout, inode). The futex wait needs the address
     of the sequence word, which ctypes only hands out for a writable mapping; nothing is ever written
@@ -287,7 +314,8 @@ class SeqWaiter:
 def build_parser():
     ap = argparse.ArgumentParser(description="Steam Frame eye tracking -> network")
     ap.add_argument("--raw", action="append", default=[], metavar="HOST:PORT",
-                    help="binary feed for the VRCFT module on the PC (repeatable)")
+                    help="binary feed for the VRCFT module on the PC (repeatable); HOST 'auto' follows the PC "
+                         "the headset is streaming from")
     ap.add_argument("--target", default=None, metavar="HOST:PORT",
                     help="direct VRChat OSC v2 parameters (when no VRCFT is used)")
     ap.add_argument("--prefix", default="/FT", help="avatar parameter prefix for --target, must start with '/'")
@@ -360,6 +388,8 @@ class SenderRuntime:
         self.mmap_path = args.mmap
         self.layout = None            # Layout of the mapped eye server object
         self.verbose = args.verbose
+        self.pc = None                # what AUTO_HOST stands for; kept when the stream ends
+        self._next_pc_check = 0.0
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._stop = threading.Event()
         self._thread = None
@@ -388,6 +418,7 @@ class SenderRuntime:
         s["uptime"] = int(now - s["started"])
         s["raw_targets"] = ["%s:%d" % t for t in self.raw_targets]
         s["osc_target"] = "%s:%d" % self.osc_target if self.osc_target else None
+        s["pc"] = self.pc
         s["enabled"] = self.enabled
         s["osc_smoothing"] = self.osc_smoothing
         s["lids_stuck"] = self.lids_stuck and s["state"] == "streaming"
@@ -400,6 +431,24 @@ class SenderRuntime:
         if osc != "keep":
             self.osc_target = parse_hostport(osc) if osc and osc != "none" else None
         log.info("targets now raw %s osc %s", ["%s:%d" % t for t in self.raw_targets], self.osc_target)
+
+    def _follow_pc(self, now):
+        """Looks up the streaming PC every PC_CHECK_SECONDS while a target uses AUTO_HOST."""
+        targets = self.raw_targets + ([self.osc_target] if self.osc_target else [])
+        if now < self._next_pc_check or not any(host == AUTO_HOST for host, _ in targets):
+            return
+        self._next_pc_check = now + PC_CHECK_SECONDS
+        pc = streaming_pc()
+        if pc and pc != self.pc:
+            log.info("streaming PC is %s", pc)
+            self.pc = pc
+
+    def _address(self, target):
+        """(host, port) to send to, or None while the streaming PC is not known yet."""
+        host, port = target
+        if host != AUTO_HOST:
+            return target
+        return (self.pc, port) if self.pc else None
 
     # -- one sample
 
@@ -417,19 +466,21 @@ class SenderRuntime:
             self._osc_mode = mode
         if not self.enabled:
             return valid, (derived_values(r) if valid else None), 0
-        for target in self.raw_targets:
+        self._follow_pc(time.monotonic())
+        for target in filter(None, map(self._address, self.raw_targets)):
             try:
                 self.sock.sendto(build_raw(r, seq, valid, self.wink_detection, self.eye_symmetry), target)
             except OSError:
                 errors += 1
         vals = derived_values(r) if valid else None
-        if valid and self.osc_target is not None:
+        osc_address = self._address(self.osc_target) if self.osc_target else None
+        if valid and osc_address is not None:
             if self.osc_smoothing:
                 vals = self._osc_smoother.process(r)
             msgs, _ = build_osc(r, self.prefix, vals)
             for m in msgs:
                 try:
-                    self.sock.sendto(m, self.osc_target)
+                    self.sock.sendto(m, osc_address)
                 except OSError:
                     errors += 1
         if self.verbose:

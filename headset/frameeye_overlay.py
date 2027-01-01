@@ -294,7 +294,10 @@ def draw_panel(panel, snapshot, settings, hot, editing_text, vr_version, texture
     host = settings.pc_host()
     x0, y0, x1, y1 = ROW_SENDING
     panel.text(32, y0 + 4, "Sending to PC", TEXT)
-    caption = ("-> %s (VRCFT module)" % settings.raw[0]) if settings.raw else "no PC address set"
+    if host == frameeye_osc.AUTO_HOST:
+        caption = "-> %s (streaming PC)" % snapshot["pc"] if snapshot.get("pc") else "auto: looking for the PC"
+    else:
+        caption = ("-> %s (VRCFT module)" % settings.raw[0]) if settings.raw else "no PC address set"
     panel.text(32, y0 + 27, caption[:CAPTION_CHARS], DIM)
     draw_toggle(panel, TOGGLE_X0, y0 + 4, TOGGLE_X1, y1 - 4, settings.enabled, hot == "sending")
 
@@ -376,6 +379,12 @@ class Settings:
 
     def pc_host(self):
         return self.raw[0].rsplit(":", 1)[0] if self.raw else None
+
+    def set_address(self, address):
+        """New PC for the VRCFT feed (HOST:PORT); direct OSC moves with it when it is on."""
+        self.raw = [address]
+        if self.target:
+            self.target = "%s:%d" % (self.pc_host(), VRCHAT_OSC_PORT)
 
 
 def load_config():
@@ -603,7 +612,7 @@ class OverlayApp:
         try:
             # Buffered (non-minimal) keyboard: SteamVR shows its own input line pre-filled with the
             # current address; the result is read with GetKeyboardText on VREvent_KeyboardDone.
-            self.session.overlay.show_keyboard(self.main_handle, "PC address for VRCFT (host or host:port)",
+            self.session.overlay.show_keyboard(self.main_handle, "PC address for VRCFT (auto, host or host:port)",
                                                existing_text=existing, max_chars=64, user_value=KEYBOARD_ADDRESS,
                                                flags=ovr.KeyboardFlag_Modal)
         except ovr.OpenVRError as e:
@@ -618,9 +627,7 @@ class OverlayApp:
         if not address:
             log.warning("ignored PC address %r", text)
             return
-        self.settings.raw = [address]
-        if self.settings.target:
-            self.settings.target = "%s:%d" % (address.rsplit(":", 1)[0], VRCHAT_OSC_PORT)
+        self.settings.set_address(address)
         self.settings.apply(self.runtime)
         self.settings.save()
         log.info("PC address set to %s", address)
@@ -1023,6 +1030,8 @@ def main(argv=None):
             cfg = load_config()
             if args.raw:
                 cfg["raw"] = [r for r in args.raw if r and r != "none"]
+                if cfg["raw"] and cfg.get("target") and not args.target:    # do not leave it at the old address
+                    cfg["target"] = "%s:%d" % (cfg["raw"][0].rsplit(":", 1)[0], VRCHAT_OSC_PORT)
             if args.target:
                 cfg["target"] = None if args.target == "none" else args.target
             if not cfg.get("raw") and not cfg.get("target"):
